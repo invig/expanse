@@ -2493,7 +2493,8 @@ final class CanvasController: NSObject {
     private func add(_ sc: SCWindow, live: Bool, element: AXUIElement? = nil, frame: CGRect? = nil) -> Bool {
         let w = ManagedWindow(scWindow: sc, canvasFrame: .zero)
         if let element { w.adopt(ax: element) }
-        let f = frame ?? realFrame(of: sc, ax: w.ax)
+        var f = frame ?? realFrame(of: sc, ax: w.ax)
+        f.size = withinRoom(f.size)
         w.preferredSize = f.size
         w.originalFrame = f
         var global = f.origin
@@ -3103,6 +3104,23 @@ final class CanvasController: NSObject {
         guard !w.sizesItself else { return w.canvasFrame.size }
         return Self.cap(w.preferredSize.width > 0 ? w.preferredSize : w.canvasFrame.size, to: size)
     }
+
+    /// `size`, no more than `roomPerDisplay` times the largest display connected (or this screen)
+    /// either way. A window's size is whatever its app reports, and a VM or remote screen window
+    /// (see ManagedWindow.sizesItself, known only by the bundle id the app gives itself) keeps it
+    /// uncapped: a size far past every display would push the windows around it just as far in
+    /// Tidy Up and fits, and that layout is saved. A VM's window can be a little bigger than the
+    /// display (Tart's 1600x1028 on a 1512x982 screen), never many times it.
+    private func withinRoom(_ size: CGSize) -> CGSize {
+        let largest = NSScreen.screens.map(\.frame.size).reduce(CGSize(width: max(screenSize.width, viewSize.width),
+                                                                       height: max(screenSize.height, viewSize.height))) {
+            CGSize(width: max($0.width, $1.width), height: max($0.height, $1.height))
+        }
+        guard largest.width > 0, largest.height > 0 else { return size }
+        return CGSize(width: min(size.width, largest.width * Self.roomPerDisplay),
+                      height: min(size.height, largest.height * Self.roomPerDisplay))
+    }
+    static let roomPerDisplay: CGFloat = 2
 
     /// A window of `chosen` size on a screen of `view`: as chosen where it fits; where it doesn't
     /// (a size from a bigger screen), the screen less a margin all round, so it doesn't touch the
@@ -4636,14 +4654,14 @@ final class CanvasController: NSObject {
     @discardableResult
     private func resizeReal(_ w: ManagedWindow, _ ax: AXUIElement, to size: CGSize) -> CGSize {
         // A VM or remote-screen window: its app sets the size (see ManagedWindow.sizesItself).
-        if w.sizesItself { return AX.size(ax) ?? w.canvasFrame.size }
+        if w.sizesItself { return withinRoom(AX.size(ax) ?? w.canvasFrame.size) }
         if let current = AX.size(ax), size.width > current.width + 1 || size.height > current.height + 1 {
             AX.setPosition(ax, viewport.origin)
             w.lastPlaced = nil
         }
         ManagedWindow.resizes += 1
         AX.setSize(ax, size)
-        let actual = AX.size(ax) ?? size
+        let actual = withinRoom(AX.size(ax) ?? size)
         w.lastSized = actual
         w.lastSizedAt = CACurrentMediaTime()
         return actual
@@ -4656,7 +4674,8 @@ final class CanvasController: NSObject {
     /// AX resizes in steps) and Expanse itself resize windows too, and none of those should change
     /// the size you chose. The exception: a VM or remote
     /// screen window, whose app picks its size (see ManagedWindow.sizesItself).
-    private func adoptSize(_ w: ManagedWindow, _ size: CGSize, fromUser: Bool = false) {
+    private func adoptSize(_ w: ManagedWindow, _ reported: CGSize, fromUser: Bool = false) {
+        let size = withinRoom(reported)
         guard size != w.canvasFrame.size, size.width > 0, size.height > 0 else { return }
         w.canvasFrame.size = size
         let ours = w.lastSized.map { abs($0.width - size.width) < 2 && abs($0.height - size.height) < 2 } ?? false
