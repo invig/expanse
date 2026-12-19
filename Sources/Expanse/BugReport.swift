@@ -21,15 +21,17 @@ enum BugReport {
             let source = file.isEmpty
                 ? "System log for this run (Detailed Logging is off: turn it on for more)"
                 : "Detailed log"
+            let body = log.isEmpty ? "(nothing logged)" : log
+            let fence = self.fence(for: body)
             let report = """
             ### Expanse
             \(summary)
 
             <details><summary>\(source)</summary>
 
-            ```
-            \(log.isEmpty ? "(nothing logged)" : log)
-            ```
+            \(fence)
+            \(body)
+            \(fence)
 
             </details>
             """
@@ -40,6 +42,18 @@ enum BugReport {
                                         : "Logs copied: paste them into a GitHub issue")
             }
         }
+    }
+
+    /// A code fence `text` can't close: longer than any run of backticks in it. Lines written
+    /// before names were kept on one line, or by another Expanse, can still hold a name's line
+    /// breaks, and a line of backticks at least as long as the fence would end the log there.
+    static func fence(for text: String) -> String {
+        var longest = 0, run = 0
+        for scalar in text.unicodeScalars {
+            run = scalar == "`" ? run + 1 : 0
+            longest = max(longest, run)
+        }
+        return String(repeating: "`", count: max(3, longest + 1))
     }
 
     private static func summary(settings: [String]) -> String {

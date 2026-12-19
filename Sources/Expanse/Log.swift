@@ -46,7 +46,7 @@ struct LogMessage: ExpressibleByStringInterpolation {
 
         mutating func appendInterpolation<T>(_ value: T, privacy: Privacy? = nil) {
             switch privacy ?? (value is any Numeric || value is Bool ? .public : .private) {
-            case .public: text += "\(value)"
+            case .public: text += LogMessage.oneLine("\(value)")
             case .private: text += "<private>"
             }
         }
@@ -56,6 +56,28 @@ struct LogMessage: ExpressibleByStringInterpolation {
 
     init(stringLiteral value: String) { text = value }
     init(stringInterpolation: StringInterpolation) { text = stringInterpolation.text }
+
+    /// A value kept on its line, its line breaks and other control characters written out (`\n`).
+    /// Values like app and Space names are whatever another app sets: a line break in one would
+    /// start a line of its own in the log, and in a bug report, Markdown of its own.
+    static func oneLine(_ value: String) -> String {
+        guard value.unicodeScalars.contains(where: breaksLine) else { return value }
+        var out = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case _ where breaksLine(scalar): out += "\\u{\(String(scalar.value, radix: 16))}"
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        return out
+    }
+
+    private static func breaksLine(_ scalar: Unicode.Scalar) -> Bool {
+        (scalar.properties.generalCategory == .control && scalar != "\t")
+            || scalar == "\u{2028}" || scalar == "\u{2029}"
+    }
 }
 
 /// Detailed Logging: every log line also goes to ~/Library/Logs/Expanse/Expanse.log, for a bug
